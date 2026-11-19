@@ -84,7 +84,7 @@ courses.data  = { "events": [{ "id"?: string,   // upstream UID (xjtu-gmis / xjt
                 second hidden feed row — the XJTU timetable push from
                 scripts/sync-courses.mjs (whole semester + exams); merged
                 into the same /api/calendar.ics subscription
-reminder.data = { "items": [{ "title": string, "due": ISO8601 }] }
+reminder.data = { "items": [{ "id": string, "title": string, "due": ISO8601 }] }
                 type=Reminder tasks, not done, sorted by due
 todo.data     = { "pending_count": number,      // unfinished Task rows
                   "items": [{ "id": string,       // task id (rec…/t_…)
@@ -177,6 +177,9 @@ minute per client IP, per isolate. The dashboard reads (`GET /api/widgets`)
 stay open without a session.
 
 ### Browser writes (sign in, check-off)
+
+Click a row in 待办 or Reminder to open its details. Sign in to see the full
+record, including notes and scheduling details.
 
 The board is readable without signing in. Checking off a todo requires a
 session.

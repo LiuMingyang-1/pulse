@@ -1,5 +1,5 @@
 import type { WidgetDef } from './types';
-import { empty, esc, num, paged } from './ui';
+import { empty, esc, num, paged, taskDetailsTrigger } from './ui';
 
 function fmtDue(iso: string | null): string {
   if (!iso) return '';
@@ -26,7 +26,8 @@ function todoRow(it: any): string {
   const check = it.id
     ? `<button class="w-check" data-id="${esc(it.id)}" aria-label="${it.done ? '恢复' : '完成'}"></button>`
     : `<span class="w-check" aria-hidden="true"></span>`;
-  return `<li class="${cls}">${check}<div class="w-todo-main"><span class="w-todo-title">${esc(it.title)}</span><span class="w-todo-due">${esc(fmtDue(it.due))}</span></div>${p ? `<span class="w-pill w-${esc(p.toLowerCase())}">${esc(p)}</span>` : ''}</li>`;
+  const details = taskDetailsTrigger(it.id, it.title, it.due, fmtDue(it.due));
+  return `<li class="${cls}">${check}${details}${p ? `<span class="w-pill w-${esc(p.toLowerCase())}">${esc(p)}</span>` : ''}</li>`;
 }
 
 export const todo: WidgetDef = {

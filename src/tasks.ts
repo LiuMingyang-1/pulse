@@ -1,7 +1,6 @@
 // Tasks live in D1 — no upstream to sync against. Widget payloads are
 // computed from task rows at read time, so a toggle is one UPDATE and the
-// next poll already reflects it. The todo/reminder/schedule/calendar widget
-// JSON shapes are unchanged from the Feishu-sync era.
+// next poll already reflects it.
 
 export interface TaskRow {
   id: string;
@@ -155,7 +154,7 @@ export function toTodo(tasks: TaskRow[], now: Date = new Date()): TodoData {
 export function toReminder(tasks: TaskRow[]) {
   const items = tasks
     .filter((t) => !t.done && t.type === 'Reminder' && t.due)
-    .map((t) => ({ title: t.title, due: t.due as string }))
+    .map((t) => ({ id: t.id, title: t.title, due: t.due as string }))
     .sort((a, b) => (dueMs(a.due) ?? 0) - (dueMs(b.due) ?? 0));
   return { items };
 }

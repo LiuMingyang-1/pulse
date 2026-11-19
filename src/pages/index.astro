@@ -60,11 +60,27 @@ import Layout from '../layouts/Layout.astro';
     </form>
   </dialog>
 
+  <dialog id="details-dialog" class="login-dialog" aria-labelledby="details-title">
+    <form class="login-card details-card" method="dialog">
+      <h2 id="details-title"></h2>
+      <dl id="details-fields" class="details-fields" hidden></dl>
+      <section id="details-notes" class="details-notes" aria-labelledby="details-notes-title" hidden>
+        <h3 id="details-notes-title">备注</h3>
+        <p></p>
+      </section>
+      <p id="details-status" class="login-hint" role="status"></p>
+      <div class="login-actions">
+        <button type="submit" class="login-primary" autofocus>关闭</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     import { registry } from '../widgets/registry';
     import { generic } from '../widgets/generic';
     import { esc, timeAgo } from '../widgets/ui';
     import type { Widget, WidgetDef } from '../widgets/types';
+    import type { TaskRow } from '../tasks';
 
     const cardsEl = document.getElementById('cards')!;
     const known = new Map(registry.map((d) => [d.id, d]));
@@ -300,7 +316,83 @@ import Layout from '../layouts/Layout.astro';
       // Only inside the todo card — other widgets reuse .w-todo rows.
       const check = (e.target as HTMLElement).closest<HTMLElement>('[data-widget="todo"] .w-check[data-id]');
       if (check?.dataset.id) toggleTodo(check.dataset.id, check);
+
+      const details = (e.target as HTMLElement).closest<HTMLButtonElement>('.w-task-details');
+      if (details?.dataset.taskId) void openTaskDetails(details.dataset.taskId, details);
     });
+
+    const detailsDialog = document.querySelector<HTMLDialogElement>('#details-dialog')!;
+    const detailsTitle = document.getElementById('details-title')!;
+    const detailsFields = document.getElementById('details-fields')!;
+    const detailsNotes = document.getElementById('details-notes')!;
+    const detailsStatus = document.getElementById('details-status')!;
+    const detailsDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
+    let detailsRequest: AbortController | undefined;
+
+    detailsDialog.addEventListener('click', (e) => {
+      if (e.target === detailsDialog) detailsDialog.close();
+    });
+    detailsDialog.addEventListener('close', () => {
+      if (!detailsDialog.open) detailsRequest?.abort();
+    });
+
+    function formatDetailsDate(value: string | null | undefined): string {
+      const ms = value ? Date.parse(value) : NaN;
+      return Number.isFinite(ms) ? detailsDate.format(ms) : '';
+    }
+
+    function showDetailsFields(fields: [string, string | null | undefined][]) {
+      const rows = fields.filter(([, value]) => value?.trim());
+      detailsFields.innerHTML = rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('');
+      detailsFields.hidden = rows.length === 0;
+    }
+
+    async function openTaskDetails(id: string, trigger: HTMLButtonElement) {
+      detailsRequest?.abort();
+      detailsRequest = new AbortController();
+      const { signal } = detailsRequest;
+
+      detailsTitle.textContent = trigger.querySelector('.w-todo-title')?.textContent ?? '事项详情';
+      showDetailsFields([['截止时间', formatDetailsDate(trigger.dataset.due)]]);
+      detailsNotes.hidden = true;
+      detailsNotes.querySelector('p')!.textContent = '';
+      detailsStatus.textContent = '正在加载详情…';
+      detailsDialog.showModal();
+
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
+        if (signal.aborted || !detailsDialog.open) return;
+        if (res.status === 401) {
+          detailsStatus.textContent = '登录后可查看完整详情和备注。';
+          return;
+        }
+        if (res.status === 404) {
+          detailsStatus.textContent = '这项事项已不存在。';
+          return;
+        }
+        if (!res.ok) throw new Error('Task details request failed');
+        const task: TaskRow = await res.json();
+        if (signal.aborted || !detailsDialog.open) return;
+
+        detailsTitle.textContent = task.title;
+        showDetailsFields([
+          ['状态', task.done ? '已完成' : task.status],
+          ['优先级', task.priority],
+          ['截止时间', formatDetailsDate(task.due)],
+          ['计划日期', task.plan_date],
+          ['排期开始', formatDetailsDate(task.scheduled_start)],
+          ['排期结束', formatDetailsDate(task.scheduled_end)],
+          ['完成时间', formatDetailsDate(task.completed_at)],
+          ['项目', task.project],
+          ['标签', task.tags],
+        ]);
+        detailsNotes.querySelector('p')!.textContent = task.notes;
+        detailsNotes.hidden = !task.notes?.trim();
+        detailsStatus.textContent = '';
+      } catch {
+        if (!signal.aborted && detailsDialog.open) detailsStatus.textContent = '暂时无法加载详情，请关闭后重试。';
+      }
+    }
 
     // Completion note: checking an item opens a skippable prompt (Enter =
     // 记下, Esc/backdrop/跳过 = close with no note). The note rides the same

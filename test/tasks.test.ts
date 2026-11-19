@@ -148,7 +148,10 @@ describe('toReminder / toCalendar', () => {
       makeTask({ id: 'r4', title: 'R4', type: 'Reminder', done: 1, due: '2026-11-10T09:00:00+08:00' }),
       makeTask({ id: 't', title: 'T', due: '2026-11-10T09:00:00+08:00' }), // Task → not a reminder
     ];
-    expect(toReminder(tasks).items.map((i) => i.title)).toEqual(['R2', 'R1']);
+    expect(toReminder(tasks).items).toEqual([
+      { id: 'r2', title: 'R2', due: '2026-11-10T09:00:00+08:00' },
+      { id: 'r1', title: 'R1', due: '2026-11-12T09:00:00+08:00' },
+    ]);
   });
 
   it('calendar keeps scheduled tasks inside the window, ignores unscheduled', () => {
