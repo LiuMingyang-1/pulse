@@ -18,7 +18,8 @@ function fmtDue(iso: string | null): string {
 //                    status?, done? }],
 //          done_items?: [{ same shape + completed_at }] }
 // Computed from the tasks table at read time (src/tasks.ts) — items are
-// not-done tasks, done_items are tasks completed today. Items without `id`
+// not-done records of any type, done_items are records completed today.
+// Items without `id`
 // (legacy/seed data) render a non-clickable static circle.
 function todoRow(it: any): string {
   const p = String(it.priority ?? '');
