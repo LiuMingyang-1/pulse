@@ -69,14 +69,15 @@ schedule.data = { "events": [{ "id": string, "title": string,
                                 "priority": string, "plan_date": "YYYY-MM-DD" }] }
                 union — timed intervals overlapping today (including across
                 midnight) plus plan_date=today rows with no valid interval
-                (今日选中 · 未排期). Done tasks drop off the card.
+                (今日选中 · 未排期), any type. `due` never adds a row.
+                Done tasks drop off the card.
 calendar.data = { "events": [{ "id": string,    // task id → stable ICS UID
                               "title": string,
                               "start": ISO8601, "end": ISO8601 }] }
                 server-internal feed — any task with a Scheduled interval
                 whose start is in a 3-days-back / 14-ahead window, done or
                 not (history stays). UID is <id>@pulse. plan_date and done
-                never add/remove feed events. Served by /api/calendar.ics.
+                never add/remove feed events (`due` does not either). Served by /api/calendar.ics.
 courses.data  = { "events": [{ "id"?: string,   // upstream UID (xjtu-gmis / xjtu_calendar)
                               "title": string,
                               "start": ISO8601, "end": ISO8601,
@@ -84,9 +85,13 @@ courses.data  = { "events": [{ "id"?: string,   // upstream UID (xjtu-gmis / xjt
                 second hidden feed row — the XJTU timetable push from
                 scripts/sync-courses.mjs (whole semester + exams); merged
                 into the same /api/calendar.ics subscription
-reminder.data = { "items": [{ "id": string, "title": string, "due": ISO8601 }] }
-                type=Reminder tasks, not done, sorted by due
-todo.data     = { "pending_count": number,      // unfinished Task rows
+reminder.data = { "items": [{ "id": string, "title": string,
+                               "due": ISO8601, "done": boolean }] }
+                any type whose due is inside the next 3×24h or already past.
+                Done rows stay until the due instant passes (the card strikes
+                the title through); done and past due is omitted. Unfinished
+                past-due rows stay and are labeled 已过期. No due → not listed.
+todo.data     = { "pending_count": number,      // unfinished rows, any type
                   "items": [{ "id": string,       // task id (rec…/t_…)
                               "title": string, "due": ISO8601,
                               "priority": "P0"|"P1"|"P2"|"P3",

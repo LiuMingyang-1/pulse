@@ -8,7 +8,6 @@ import {
   planDateKey,
   shanghaiDayKey,
   toCalendar,
-  toReminder,
   toSchedule,
   toTodo,
   toggleTask,
@@ -86,7 +85,7 @@ describe('date helpers', () => {
 
 // ── Widget transforms ───────────────────────────────────────────────────────
 describe('toTodo', () => {
-  it('lists not-done tasks, sinks today-completed into done_items', () => {
+  it('lists unfinished records of any type, sinks today-completed into done_items', () => {
     const tasks = [
       makeTask({ id: 'a', title: 'A', due: '2026-11-12T00:00:00+08:00', priority: 'P0' }),
       makeTask({ id: 'b', title: 'B', due: '2026-11-10T00:00:00+08:00', priority: 'P3' }),
@@ -99,11 +98,15 @@ describe('toTodo', () => {
         completed_at: '2026-11-08T01:45:00+00:00', // yesterday → not listed
       }),
       makeTask({ id: 'r', title: 'R', type: 'Reminder', due: '2026-11-10T09:00:00+08:00' }),
+      makeTask({
+        id: 'read', title: 'Read', type: 'Reading', done: 1, status: 'Done',
+        completed_at: '2026-11-10T02:00:00+00:00', // 10:00 Shanghai → today
+      }),
     ];
     const data = toTodo(tasks, NOW);
-    expect(data.pending_count).toBe(2);
-    expect(data.items.map((i) => i.id)).toEqual(['b', 'a']); // due asc first
-    expect(data.done_items!.map((i) => i.id)).toEqual(['c']);
+    expect(data.pending_count).toBe(3);
+    expect(data.items.map((i) => i.id)).toEqual(['b', 'r', 'a']); // due asc; type is not a filter
+    expect(data.done_items!.map((i) => i.id)).toEqual(['c', 'read']);
   });
 });
 
@@ -122,10 +125,12 @@ describe('toSchedule', () => {
       }),
       makeTask({ id: 'donePlan', title: 'Done plan', plan_date: TODAY, done: 1 }),
       makeTask({ id: 'remPlan', title: 'Reminder plan', type: 'Reminder', plan_date: TODAY }),
+      // A due on its own never lands on 今日安排 — plan_date and the interval do.
+      makeTask({ id: 'dueOnly', title: 'Due only', due: '2026-11-10T18:00:00+08:00' }),
     ];
     const { events, planned } = toSchedule(tasks, NOW);
     expect(events.map((e) => e.id)).toEqual(['timed']);
-    expect(planned.map((p) => p.id)).toEqual(['plan']);
+    expect(planned.map((p) => p.id)).toEqual(['plan', 'remPlan']);
   });
 
   it('a done task drops off today but a timed one stays in the ICS window', () => {
@@ -139,26 +144,13 @@ describe('toSchedule', () => {
   });
 });
 
-describe('toReminder / toCalendar', () => {
-  it('reminder needs type=Reminder, not done, and a due', () => {
-    const tasks = [
-      makeTask({ id: 'r1', title: 'R1', type: 'Reminder', due: '2026-11-12T09:00:00+08:00' }),
-      makeTask({ id: 'r2', title: 'R2', type: 'Reminder', due: '2026-11-10T09:00:00+08:00' }),
-      makeTask({ id: 'r3', title: 'R3', type: 'Reminder' }), // no due → dropped
-      makeTask({ id: 'r4', title: 'R4', type: 'Reminder', done: 1, due: '2026-11-10T09:00:00+08:00' }),
-      makeTask({ id: 't', title: 'T', due: '2026-11-10T09:00:00+08:00' }), // Task → not a reminder
-    ];
-    expect(toReminder(tasks).items).toEqual([
-      { id: 'r2', title: 'R2', due: '2026-11-10T09:00:00+08:00' },
-      { id: 'r1', title: 'R1', due: '2026-11-12T09:00:00+08:00' },
-    ]);
-  });
-
+describe('toCalendar', () => {
   it('calendar keeps scheduled tasks inside the window, ignores unscheduled', () => {
     const tasks = [
       makeTask({ id: 'in', title: 'In', scheduled_start: '2026-11-10T14:00:00+08:00', scheduled_end: '2026-11-10T15:00:00+08:00' }),
       makeTask({ id: 'far', title: 'Far', scheduled_start: '2027-11-10T14:00:00+08:00', scheduled_end: '2027-11-10T15:00:00+08:00' }),
       makeTask({ id: 'plan', title: 'Plan', plan_date: TODAY }), // plan alone never lands on the feed
+      makeTask({ id: 'dueOnly', title: 'Due', due: '2026-11-10T18:00:00+08:00' }), // due alone neither
       // Began 4 days ago, still running → window overlap keeps it.
       makeTask({ id: 'long', title: 'Long', scheduled_start: '2026-11-06T09:00:00+08:00', scheduled_end: '2026-11-11T18:00:00+08:00' }),
       // Inverted interval is invalid and never emits.

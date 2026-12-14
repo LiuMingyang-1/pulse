@@ -12,7 +12,7 @@ computed from task rows at read time, so a write is visible on the next poll.
 | `status` | Free-form workflow label (`Inbox` / `Doing` / `Waiting` / `Done` …). Flipping `done` sets it to `Done`; undo restores `Inbox` only from `Done`, so custom labels survive an undo. |
 | `due` | ISO 8601 deadline. Independent of scheduling. |
 | `priority` | `P0`–`P3` (default `P2`). |
-| `type` | `Task`, `Reminder`, or anything else (`Reading`, `Campus`…). Only `Task` items list in the todo card; `Reminder` feeds the reminder card and is excluded from 今日选中. |
+| `type` | Label only: `Task`, `Reminder`, `Reading`, `Campus`, or anything else. Cards do not use it to decide where the record appears. |
 | `plan_date` | `YYYY-MM-DD` (Shanghai day). "Picked for that day but no time block" → lands under 今日选中 · 未排期. |
 | `scheduled_start` / `scheduled_end` | ISO 8601 interval. A valid interval (`end > start`) overlapping the Shanghai day puts the task on today's timeline and on the ICS feed. |
 | `notes` | Free text. Completion reflections append one line each. |
@@ -23,16 +23,21 @@ Day boundaries are always Asia/Shanghai.
 
 ## What each widget shows
 
-- **todo** — `type='Task'` rows: `items` = not done (due asc, then priority),
-  `done_items` = `done` rows whose `completed_at` falls on today.
-- **reminder** — `type='Reminder'`, not done, with a `due`, sorted by due.
-- **schedule (今日安排)** — union, not intersection:
+- **todo** — every not-done row, any type: `items` sorted by due asc, then
+  priority. `done_items` = `done` rows whose `completed_at` falls on today.
+- **reminder** — any type with a parseable `due` that is at most 3×24 hours
+  ahead, or already in the past. Sorted by due. `done` rows stay
+  on the card (the title is struck through) until the due instant passes;
+  done and past due is omitted. An unfinished row whose due has passed stays
+  and the card labels it 已过期. A row with no due never appears here.
+  `plan_date` is not read.
+- **schedule (今日安排)** — union, not intersection, and it never reads `due`:
   1. `events` — valid Scheduled interval overlapping today, any type, not done;
-  2. `planned` — `plan_date` = today **and** no valid interval, not done, not a
-     Reminder → 今日选中 · 未排期 (title + priority, no time).
+  2. `planned` — `plan_date` = today **and** no valid interval, not done, any
+     type → 今日选中 · 未排期 (title + priority, no time).
 - **calendar (ICS feed)** — any task with a Scheduled interval whose start sits
   in a −3d/+14d window around now, **including done tasks** (history stays).
-  `plan_date` and `done` never add/remove feed events.
+  `plan_date`, `due`, and `done` never add/remove feed events.
 
 ## HTTP API
 

@@ -5,7 +5,7 @@
 export interface TaskRow {
   id: string;
   title: string;
-  type: string;            // Task | Reminder | Reading | Campus ...
+  type: string;            // label only: Task | Reminder | Reading | Campus ...
   status: string;          // workflow label — completion is `done`, not Status
   done: number;            // 0 | 1
   due: string | null;
@@ -87,6 +87,31 @@ const dueMs = (d: string | null | undefined): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
+// Rolling window the reminder card already used: due within the next 3×24h,
+// or any time in the past. Calendar days are not consulted — a due at 18:00
+// enters the card at 18:00 three days earlier, not at Shanghai midnight.
+export const REMINDER_LEAD_MS = 3 * 86_400_000;
+
+/**
+ * Right-hand reminder card. One record, any `type`, qualifies when its due
+ * has entered that lead (including overdue). A finished record stays so the
+ * title can be struck through, until the due instant itself has passed;
+ * done + overdue leaves the card. No due, or an unparseable due, never qualifies.
+ * `plan_date` is not read.
+ */
+export function showsOnReminder(
+  due: string | null | undefined,
+  done: boolean | number,
+  now: Date,
+): boolean {
+  const at = dueMs(due);
+  if (at === null) return false;
+  const delta = at - now.getTime();
+  if (delta > REMINDER_LEAD_MS) return false;
+  const finished = done === true || done === 1;
+  return !(finished && delta < 0);
+}
+
 function byDueThenPriority(a: { due: string | null; priority: string }, b: { due: string | null; priority: string }): number {
   const da = dueMs(a.due);
   const db = dueMs(b.due);
@@ -134,13 +159,14 @@ const toItem = (t: TaskRow): TodoItem => ({
   plan_date: t.plan_date,
 });
 
+/** Checklist of every unfinished record, plus completions stamped today. `type` is not a filter. */
 export function toTodo(tasks: TaskRow[], now: Date = new Date()): TodoData {
   const items = tasks
-    .filter((t) => !t.done && t.type === 'Task')
+    .filter((t) => !t.done)
     .map(toItem)
     .sort(byDueThenPriority);
   const done_items = tasks
-    .filter((t) => t.done && t.type === 'Task' && isTodayDate(t.completed_at, now))
+    .filter((t) => !!t.done && isTodayDate(t.completed_at, now))
     .sort((a, b) => (dueMs(a.completed_at) ?? 0) - (dueMs(b.completed_at) ?? 0))
     .slice(-DONE_LIMIT)
     .map((t) => ({ ...toItem(t), done: true, completed_at: t.completed_at! }));
@@ -151,10 +177,22 @@ export function toTodo(tasks: TaskRow[], now: Date = new Date()): TodoData {
   };
 }
 
-export function toReminder(tasks: TaskRow[]) {
+export interface ReminderItem {
+  id: string;
+  title: string;
+  due: string;
+  done: boolean;
+}
+
+export function toReminder(tasks: TaskRow[], now: Date = new Date()): { items: ReminderItem[] } {
   const items = tasks
-    .filter((t) => !t.done && t.type === 'Reminder' && t.due)
-    .map((t) => ({ id: t.id, title: t.title, due: t.due as string }))
+    .filter((t) => showsOnReminder(t.due, t.done, now))
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      due: t.due as string,
+      done: t.done === 1,
+    }))
     .sort((a, b) => (dueMs(a.due) ?? 0) - (dueMs(b.due) ?? 0));
   return { items };
 }
@@ -174,10 +212,10 @@ export interface PlannedTask {
 }
 
 /**
- * 今日安排 is a union, not an intersection:
+ * 今日安排 is a union, not an intersection, and it never reads `due`:
  * 1. timed — a valid Scheduled interval overlapping today (any type, not done)
- * 2. 今日选中 · 未排期 — plan_date is today, no valid interval, not done, not a Reminder
- * `status` plays no part; a scheduled reminder still lands on the timeline.
+ * 2. 今日选中 · 未排期 — plan_date is today, no valid interval, not done (any type)
+ * The same record may also appear on the reminder card because of its due.
  */
 export function toSchedule(tasks: TaskRow[], now: Date = new Date()) {
   const today = shanghaiDayKey(now);
@@ -191,7 +229,7 @@ export function toSchedule(tasks: TaskRow[], now: Date = new Date()) {
       events.push({ id: t.id, title: t.title, start, end, priority: t.priority || 'P2' });
       continue;
     }
-    if (t.plan_date === today && !isValidSchedule(start, end) && t.type !== 'Reminder') {
+    if (t.plan_date === today && !isValidSchedule(start, end)) {
       planned.push({ id: t.id, title: t.title, priority: t.priority || 'P2', plan_date: today });
     }
   }
@@ -257,7 +295,7 @@ export async function boardTaskWidgets(db: D1Database, now: Date = new Date()): 
   const nowIso = now.toISOString();
   const data: Record<string, unknown> = {
     todo: toTodo(tasks, now),
-    reminder: toReminder(tasks),
+    reminder: toReminder(tasks, now),
     schedule: toSchedule(tasks, now),
   };
   return Object.entries(data).map(([id, d]) => ({
