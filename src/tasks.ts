@@ -319,18 +319,6 @@ export async function calendarWidget(db: D1Database, now: Date = new Date()): Pr
   };
 }
 
-/** The todo widget alone — toggle/create/update responses repaint from it. */
-export async function todoWidget(db: D1Database, now: Date = new Date()): Promise<WidgetPayload> {
-  const tasks = await listTasks(db);
-  return {
-    id: 'todo',
-    title: TASK_WIDGET_TITLES.todo,
-    data: toTodo(tasks, now),
-    updated_at: now.toISOString(),
-    source: 'tasks',
-  };
-}
-
 // ── Writes ────────────────────────────────────────────────────────────────
 /**
  * One todo check/undo. done=1 stamps completed_at (only on a real 0→1 flip)

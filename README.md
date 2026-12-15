@@ -153,8 +153,8 @@ npm run dev:worker                                # astro build + wrangler dev
 
 ```
 GET    /api/health                  → { ok, ts }
-GET    /api/widgets                 → [widget, ...]          (no login)
-GET    /api/widgets/:id             → widget | 404           (no login)
+GET    /api/widgets                 → [widget, ...]          (task cards require cookie or Bearer)
+GET    /api/widgets/:id             → widget | 404           (task cards require cookie or Bearer)
 GET    /api/session                 → { authenticated }
 POST   /api/login                   → { ok: true } + session cookie; body { token }
 POST   /api/logout                  → clears the session cookie
@@ -178,16 +178,16 @@ header or the session cookie. `POST /api/login` compares the JSON `token`
 to `AGENT_TOKEN` and nothing else. On a match it sets
 `pulse_session` (`HttpOnly`; `Secure`; `SameSite=Lax`; `Path=/`; about 30
 days). `POST /api/logout` clears it. Login attempts are limited to 5 per
-minute per client IP, per isolate. The dashboard reads (`GET /api/widgets`)
-stay open without a session.
+minute per client IP, per isolate. Anonymous widget lists omit todo, reminder and
+schedule. Direct reads of those cards return 401 without a session or Bearer
+token. Other visible blob widgets remain public.
 
 ### Browser writes (sign in, check-off)
 
 Click a row in 待办 or Reminder to open its details. Sign in to see the full
 record, including notes and scheduling details.
 
-The board is readable without signing in. Checking off a todo requires a
-session.
+Sign in to view the task cards and check off tasks.
 
 Click **登录**, enter `AGENT_TOKEN`, and the top bar switches to the avatar and
 **退出**. The cookie is HttpOnly, so page scripts never see the secret. A
@@ -201,12 +201,11 @@ deleted.
 
 After that, tapping a circle in 待办 calls `POST /api/todo/toggle`
 (`{ "id", "done", "note"? }`, cookie session) — one D1 UPDATE, and the
-response is the recomputed todo widget, so the board reflects the write
-immediately. Checking off opens a skippable prompt ("记一笔？"): Enter
+response includes the recomputed todo widget and a `related` array with
+reminder and schedule so all three cards update immediately. Checking off opens a skippable prompt ("记一笔？"): Enter
 submits the text as `note`, appended as a new line to the task's `notes` in
 the same UPDATE. Esc / backdrop / 跳过 completes with no note. Undo never
-prompts. Without a session the circle still flips locally (with a shake
-hint) but the change is gone on refresh.
+prompts.
 The refresh button just reloads widgets — every read is already live, there
 is nothing to sync. The page polls every 60s.
 

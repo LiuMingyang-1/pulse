@@ -55,7 +55,7 @@ GET    /api/tasks/:id      → row | 404
 PATCH  /api/tasks/:id      → partial update, same fields. done 0→1 stamps
                               completed_at + status Done unless overridden
 DELETE /api/tasks/:id      → { ok: true } | 404
-POST   /api/todo/toggle    → { id, done, note? } → the recomputed todo widget;
+POST   /api/todo/toggle    → { id, done, note? } → todo widget with related: [reminder, schedule];
                               `note` appends one line to notes atomically
 ```
 

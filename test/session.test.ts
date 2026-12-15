@@ -238,14 +238,19 @@ describe('session probe and route policy', () => {
     expect(await bearer.json()).toEqual({ authenticated: true });
   });
 
-  it('serves widgets without a session', async () => {
+  it('omits task cards and skips task reads without a valid session', async () => {
     const env = makeEnv();
-    const res = await call('https://pulse.test/api/widgets', env);
-    expect(res.status).toBe(200);
-    // Empty DB → no blobs, but the three task-derived cards always compute.
-    const widgets = await res.json();
-    expect(widgets.map((w: { id: string }) => w.id)).toEqual(['todo', 'reminder', 'schedule']);
-    expect(env.calls.n).toBe(2); // widgets + tasks reads
+    for (const headers of [{}, { Authorization: 'Bearer wrong' }]) {
+      const res = await call('https://pulse.test/api/widgets', env, { headers });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(await res.json()).toEqual([]);
+      for (const id of ['todo', 'reminder', 'schedule']) {
+        const single = await call(`https://pulse.test/api/widgets/${id}`, env, { headers });
+        expect(single.status).toBe(401);
+      }
+    }
+    expect(env.calls.n).toBe(2); // only the two stored-widget lists
   });
 
   it('accepts cookie or bearer for toggle and tasks, and bearer only for widget push', async () => {

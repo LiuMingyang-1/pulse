@@ -80,7 +80,7 @@ import Layout from '../layouts/Layout.astro';
     import { generic } from '../widgets/generic';
     import { esc, timeAgo } from '../widgets/ui';
     import type { Widget, WidgetDef } from '../widgets/types';
-    import type { TaskRow } from '../tasks';
+    import { TASK_WIDGET_IDS, type TaskRow } from '../tasks';
 
     const cardsEl = document.getElementById('cards')!;
     const known = new Map(registry.map((d) => [d.id, d]));
@@ -156,7 +156,30 @@ import Layout from '../layouts/Layout.astro';
     const LEGACY_TOKEN_KEY = 'pulse_token';
     let loggedIn = false;
 
+    let sessionGen = 0;
+    let boardGen = 0;
+
     function renderSession() {
+      sessionGen++;
+      boardGen++;
+      lastToggle.clear();
+      if (!loggedIn) {
+        detailsRequest?.abort();
+        detailsDialog.close();
+        detailsTitle.textContent = detailsFields.textContent = detailsNotes.querySelector('p')!.textContent = '';
+        noteDialog.close();
+        noteInput.value = '';
+        document.getElementById('note-task')!.textContent = '';
+        for (const def of registry) {
+          if (!TASK_WIDGET_IDS.has(def.id)) continue;
+          const card = cardFor(def);
+          card.querySelector('.card-title')!.textContent = def.title;
+          card.querySelector('[data-role="updated"]')!.textContent = '';
+          const body = card.querySelector<HTMLElement>('[data-role="body"]')!;
+          body.dataset.page = '0';
+          body.innerHTML = '<div class="w-empty">登录后查看</div>';
+        }
+      }
       document.getElementById('login-btn')!.hidden = loggedIn;
       document.getElementById('account-avatar')!.hidden = !loggedIn;
       document.getElementById('logout-btn')!.hidden = !loggedIn;
@@ -228,11 +251,14 @@ import Layout from '../layouts/Layout.astro';
     }
 
     async function refreshSession() {
+      const session = sessionGen;
       try {
         const res = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
         const body = await res.json();
+        if (session !== sessionGen) return;
         loggedIn = body?.authenticated === true;
       } catch {
+        if (session !== sessionGen) return;
         loggedIn = false;
       }
       renderSession();
@@ -243,7 +269,7 @@ import Layout from '../layouts/Layout.astro';
       await refreshSession();
     }
 
-    const sessionReady = bootstrapSession();
+
 
     const loginDialog = document.getElementById('login-dialog') as HTMLDialogElement;
     document.getElementById('login-btn')!.addEventListener('click', () => {
@@ -270,6 +296,7 @@ import Layout from '../layouts/Layout.astro';
           loggedIn = true;
           renderSession();
           loginDialog.close();
+          void refresh();
           return;
         }
         if (res.status === 429) {
@@ -289,24 +316,22 @@ import Layout from '../layouts/Layout.astro';
       }
     });
     document.getElementById('logout-btn')!.addEventListener('click', async () => {
+      loggedIn = false;
+      renderSession();
       try {
         await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
       } catch {
         /* still drop the local signed-in state */
       }
-      loggedIn = false;
-      renderSession();
     });
 
     let refreshInflight = 0;
 
     // Client-side serialization is only a courtesy — POST /api/todo/toggle
     // does the flip inside the Worker so the server is the real serialization
-    // point. todoMutationGen guards refresh() from repainting stale poll data
-    // over a newer toggle result.
+    // point. Each queued write belongs to the session that initiated it.
     let toggleQueue: Promise<void> = Promise.resolve();
-    let todoMutationGen = 0;
-    const lastToggle = new Map<string, boolean>();
+    const lastToggle = new Map<string, { done: boolean }>();
 
     cardsEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-pager]');
@@ -363,7 +388,8 @@ import Layout from '../layouts/Layout.astro';
         const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
         if (signal.aborted || !detailsDialog.open) return;
         if (res.status === 401) {
-          detailsStatus.textContent = '登录后可查看完整详情和备注。';
+          loggedIn = false;
+          renderSession();
           return;
         }
         if (res.status === 404) {
@@ -419,54 +445,49 @@ import Layout from '../layouts/Layout.astro';
       });
     }
 
-    // Flip one item's done state: one POST, repaint the todo card from the
-    // response. Signed out, it's a local-only flip (gone on refresh) with
-    // a shake to hint it didn't persist.
-    async function toggleTodo(id: string, el: HTMLElement) {
-      await sessionReady;
-      if (!loggedIn) {
-        el.closest('.w-todo')?.classList.toggle('is-done');
-        el.classList.add('w-shake');
-        setTimeout(() => el.classList.remove('w-shake'), 400);
-        return;
-      }
+    function toggleTodo(id: string, el: HTMLElement) {
+      if (!loggedIn) return;
+      const session = sessionGen;
       // Track the last requested state per item — rapid clicks on the same
       // circle must see each other's intent (check→undo→check serializes
       // through toggleQueue so the final write wins).
-      const nowDone = !(lastToggle.get(id) ?? el.closest('.w-todo')?.classList.contains('is-done'));
-      lastToggle.set(id, nowDone);
-      todoMutationGen++;
+      const nowDone = !(lastToggle.get(id)?.done ?? el.closest('.w-todo')?.classList.contains('is-done'));
+      const intent = { done: nowDone };
+      lastToggle.set(id, intent);
       const title = el.closest('.w-todo')?.querySelector('.w-todo-title')?.textContent ?? '';
       toggleQueue = toggleQueue.then(async () => {
+        if (session !== sessionGen) return;
         const note = nowDone ? await askCompletionNote(title) : undefined;
-        return doToggle(id, nowDone, note);
-      }).catch(() => {});
+        if (session === sessionGen) await doToggle(id, nowDone, session, note);
+      }).catch(() => {}).finally(() => {
+        if (session === sessionGen && lastToggle.get(id) === intent) lastToggle.delete(id);
+      });
     }
 
-    async function doToggle(id: string, nowDone: boolean, note?: string) {
+    async function doToggle(id: string, nowDone: boolean, session: number, note?: string) {
       const res = await fetch('/api/todo/toggle', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, done: nowDone, ...(note ? { note } : {}) }),
       });
+      if (session !== sessionGen) return;
       if (res.status === 401) {
         loggedIn = false;
         renderSession();
+        return;
       }
-      if (!res.ok) {
-        // The intent never landed — drop it so a retry click recomputes from
-        // the DOM instead of inverting off stale memory.
-        if (lastToggle.get(id) === nowDone) lastToggle.delete(id);
-        return; // keep polling view; the next poll repaints from D1
-      }
-      paint(defFor('todo'), await res.json());
-      // The DOM now reflects this toggle — the next click can read it again.
-      if (lastToggle.get(id) === nowDone) lastToggle.delete(id);
+      if (!res.ok) return;
+      const { related, ...todo } = await res.json() as Widget & { related: Widget[] };
+      if (session !== sessionGen) return;
+      // Invalidate even polls started while the POST was in flight.
+      boardGen++;
+      for (const w of [todo, ...related]) paint(defFor(w.id), w);
     }
 
     async function refresh() {
-      const gen = todoMutationGen; // snapshot before the fetch
+      await sessionReady;
+      const gen = ++boardGen;
       let widgets: Widget[];
       try {
         const res = await fetch('/api/widgets');
@@ -475,15 +496,14 @@ import Layout from '../layouts/Layout.astro';
       } catch {
         return;
       }
+      if (gen !== boardGen) return;
       const byId = new Map(widgets.map((w) => [w.id, w]));
+      if (loggedIn && !byId.has('todo')) {
+        loggedIn = false;
+        renderSession();
+      }
       registry.forEach((d) => {
-        // A poll fetched before a toggle landed carries stale todo data —
-        // skip repainting that card if a mutation started mid-fetch.
-        if (d.id === 'todo') {
-          if (todoMutationGen !== gen) return;
-          lastToggle.clear(); // fresh server truth rendered — drop click memory
-        }
-        paint(d, byId.get(d.id));
+        if (loggedIn || !TASK_WIDGET_IDS.has(d.id)) paint(d, byId.get(d.id));
       });
       widgets.filter((w) => !known.has(w.id) && !RETIRED.has(w.id)).forEach((w) => paint(defFor(w.id, w.title), w));
     }
@@ -527,6 +547,7 @@ import Layout from '../layouts/Layout.astro';
       }
     });
 
+    const sessionReady = bootstrapSession();
     tick();
     setInterval(tick, 60_000);
     refresh();
