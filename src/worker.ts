@@ -10,7 +10,6 @@ import {
   getTask,
   listTasks,
   parseTaskPatch,
-  todoWidget,
   toggleTask,
   updateTask,
 } from './tasks';
@@ -146,13 +145,15 @@ function rowToWidget(row: WidgetRow) {
 // cards computed live from the tasks table (todo / reminder / schedule).
 // Task widgets are never stored — nothing can go stale.
 app.get('/api/widgets', async (c) => {
+  noStore(c);
+  const authenticated = userMatches(c.req.header('Authorization'), c.req.header('Cookie'), c.env.AGENT_TOKEN);
   const [{ results }, taskWidgets] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM widgets ORDER BY id').all<WidgetRow>(),
-    boardTaskWidgets(c.env.DB),
+    authenticated ? boardTaskWidgets(c.env.DB) : [],
   ]);
-  const taskIds = new Set(taskWidgets.map((w) => w.id));
+  // Stale stored copies must stay hidden even when taskWidgets is empty.
   const blobs = (results ?? [])
-    .filter((r) => !HIDDEN_WIDGETS.has(r.id) && !taskIds.has(r.id))
+    .filter((r) => !HIDDEN_WIDGETS.has(r.id) && !TASK_WIDGET_IDS.has(r.id))
     .map(rowToWidget);
   return c.json([...blobs, ...taskWidgets]);
 });
@@ -163,6 +164,10 @@ app.get('/api/widgets/:id', async (c) => {
     return c.json({ error: 'not_found', id }, 404);
   }
   if (TASK_WIDGET_IDS.has(id)) {
+    noStore(c);
+    if (!userMatches(c.req.header('Authorization'), c.req.header('Cookie'), c.env.AGENT_TOKEN)) {
+      return c.json({ error: 'unauthorized' }, 401);
+    }
     const w = (await boardTaskWidgets(c.env.DB)).find((x) => x.id === id);
     return w ? c.json(w) : c.json({ error: 'not_found', id }, 404);
   }
@@ -232,7 +237,7 @@ app.post('/api/widgets/:id', requireBearer, async (c) => {
 
 // POST /api/todo/toggle — flip one task's done state. A non-empty `note`
 // appends to the task's notes in the same UPDATE, so the reflection can't be
-// split from the completion. Returns the recomputed todo widget.
+// split from the completion. Keep the todo response shape for older clients.
 // Body: { "id": "<task_id>", "done": true|false, "note"?: string }.
 app.post('/api/todo/toggle', requireUser, async (c) => {
   let body: { id?: unknown; done?: unknown; note?: unknown } | null;
@@ -253,7 +258,9 @@ app.post('/api/todo/toggle', requireUser, async (c) => {
   const now = new Date();
   const applied = await toggleTask(c.env.DB, body.id, body.done, note || null, now.toISOString());
   if (!applied.ok) return c.json({ error: applied.error, id: body.id }, 404);
-  return c.json(await todoWidget(c.env.DB, now));
+  const widgets = await boardTaskWidgets(c.env.DB, now);
+  const todo = widgets.find((w) => w.id === 'todo')!;
+  return c.json({ ...todo, related: widgets.filter((w) => w.id !== 'todo') });
 });
 
 // Parse a widget row's data blob, tolerating missing rows and bad JSON.

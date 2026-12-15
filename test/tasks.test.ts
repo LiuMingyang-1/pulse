@@ -418,6 +418,23 @@ describe('/api/tasks', () => {
 
 // ── Route level: toggle + widget merge ─────────────────────────────────────
 describe('POST /api/todo/toggle', () => {
+  it.each([false, true])('updates all cards on completion and undo (overdue=%s)', async (overdue) => {
+    const due = new Date(Date.now() + (overdue ? -1 : 1) * 3600000).toISOString();
+    const { env } = envWith({
+      tasks: [makeTask({ id: 't1', title: 'Shared', type: 'Reading', due, plan_date: shanghaiDayKey(new Date()) })],
+    });
+    for (const done of [true, false]) {
+      const res = await jsonCall(env, 'https://pulse.test/api/todo/toggle', {
+        method: 'POST', headers: cookie, body: JSON.stringify({ id: 't1', done }),
+      });
+      const widget = await res.json();
+      expect(widget.data.items).toHaveLength(done ? 0 : 1);
+      const cards = Object.fromEntries(widget.related.map((w: { id: string; data: unknown }) => [w.id, w.data]));
+      expect(cards.schedule.planned).toHaveLength(done ? 0 : 1);
+      expect(cards.reminder.items).toEqual(done && overdue ? [] : [expect.objectContaining({ id: 't1', done })]);
+    }
+  });
+
   it('repaints the todo widget; a note lands on the row in one write', async () => {
     const { env, tasks } = envWith({
       tasks: [makeTask({ id: 't1', title: 'Reflect me', notes: 'old' })],
@@ -485,7 +502,10 @@ describe('GET /api/widgets merge', () => {
         },
       ],
     });
-    const res = await call(env, 'https://pulse.test/api/widgets');
+    const anon = await call(env, 'https://pulse.test/api/widgets');
+    expect((await anon.json()).map((w: { id: string }) => w.id)).toEqual(['stocks']);
+    const res = await call(env, 'https://pulse.test/api/widgets', { headers: bearer });
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
     const widgets = await res.json();
     const byId = Object.fromEntries(widgets.map((w: { id: string }) => [w.id, w]));
     expect(byId.todo.data.items[0].title).toBe('Real task'); // computed, not the blob

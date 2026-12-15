@@ -202,17 +202,17 @@ describe('task-derived and hidden widget rows', () => {
       ],
     });
 
-    const list = await get(env, 'https://pulse.test/api/widgets');
+    const list = await get(env, 'https://pulse.test/api/widgets', cookie);
     expect(list.status).toBe(200);
     const widgets = await list.json();
     expect(widgets.map((w: { id: string }) => w.id)).toEqual(['todo', 'reminder', 'schedule']);
 
     for (const id of ['calendar', 'courses']) {
-      const single = await get(env, `https://pulse.test/api/widgets/${id}`);
+      const single = await get(env, `https://pulse.test/api/widgets/${id}`, cookie);
       expect(single.status).toBe(404);
     }
 
-    const schedule = await get(env, 'https://pulse.test/api/widgets/schedule');
+    const schedule = await get(env, 'https://pulse.test/api/widgets/schedule', cookie);
     expect(schedule.status).toBe(200);
     const body = await schedule.json();
     // FEED_TASK slots tomorrow — today's card stays empty but computes fine.
