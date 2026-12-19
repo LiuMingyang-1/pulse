@@ -447,6 +447,55 @@ button.w-check:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .w-pill.w-p0 { background: #fde7e8; color: var(--down); }
 .w-pill.w-p1 { background: #fff1dc; color: #c27803; }
 
+/* tag filter pills on the todo card */
+.w-tag-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.w-tag-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.w-tag-tab .w-tag-n {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.w-tag-tab.is-active {
+  color: var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.28);
+}
+.w-tag-tab.is-active .w-tag-n { color: var(--accent); }
+.w-tag-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* quiet row badges — muted when a specific tag filter is active */
+.w-todo-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.w-todo-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  background: rgba(15, 23, 42, 0.05);
+}
+[data-tag-filter]:not([data-tag-filter="*"]) .w-todo-tags { display: none; }
+.w-todo.is-done .w-todo-tag { background: rgba(15, 23, 42, 0.04); }
+
 /* reminder */
 .w-bell { width: 8px; height: 8px; margin: 0 6px; flex: none; border-radius: 50%; background: #ff9f0a; box-shadow: 0 0 0 4px rgba(255, 159, 10, 0.18); }
 

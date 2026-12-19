@@ -17,14 +17,17 @@ computed from task rows at read time, so a write is visible on the next poll.
 | `scheduled_start` / `scheduled_end` | ISO 8601 interval. A valid interval (`end > start`) overlapping the Shanghai day puts the task on today's timeline and on the ICS feed. |
 | `notes` | Free text. Completion reflections append one line each. |
 | `completed_at` | Stamped automatically when `done` flips 0→1; kept on undo. Today's completions sink to the todo card's done section. |
-| `calendar_event_id`, `project`, `tags`, `created_at`, `updated_at` | Bookkeeping; `tags`/`project` are plain strings — rows migrated from Feishu may hold a JSON-array string in `tags`. |
+| `calendar_event_id`, `project`, `tags`, `created_at`, `updated_at` | Bookkeeping; `project` is a plain string. `tags` is TEXT — a plain single-tag string or a JSON-array string (Feishu import); the board parses it into `string[]` for the todo card. |
 
 Day boundaries are always Asia/Shanghai.
 
 ## What each widget shows
 
 - **todo** — every not-done row, any type: `items` sorted by due asc, then
-  priority. `done_items` = `done` rows whose `completed_at` falls on today.
+  priority, each with parsed `tags: string[]`. The card shows tag pills
+  (全部 + tags that actually appear + 未分类 when needed) and filters the
+  pending list client-side. `done_items` = `done` rows whose `completed_at`
+  falls on today.
 - **reminder** — any type with a parseable `due` that is at most 3×24 hours
   ahead, or already in the past. Sorted by due. `done` rows stay
   on the card (the title is struck through) until the due instant passes;

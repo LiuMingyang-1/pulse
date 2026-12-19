@@ -96,13 +96,15 @@ todo.data     = { "pending_count": number,      // unfinished rows, any type
                               "title": string, "due": ISO8601,
                               "priority": "P0"|"P1"|"P2"|"P3",
                               "status"?: string,       // workflow label
-                              "plan_date"?: string }],
+                              "plan_date"?: string,
+                              "tags": string[] }],     // parsed from D1 TEXT
                   "done_items"?: [{ same shape + "done": true,
                                     "completed_at": ISO8601 }] }
                 tapping a circle POSTs {id, done, note?} to /api/todo/toggle —
                 one UPDATE, response is the recomputed widget. Checking off
                 opens a skippable "记一笔？" prompt; the note appends one line
-                to the task's notes atomically.
+                to the task's notes atomically. The card top has tag pills
+                (全部 / appearing tags / 未分类) that filter the pending list.
 ```
 
 New widgets just need a new row + a renderer entry in `src/widgets/`.
