@@ -450,15 +450,10 @@ button.w-check:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* tag filter pills on the todo card */
 .w-tag-tabs {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
 }
-.w-tag-tabs::-webkit-scrollbar { display: none; }
 .w-tag-tab {
   flex: none;
   display: inline-flex;
