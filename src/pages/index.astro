@@ -405,7 +405,7 @@ import Layout from '../layouts/Layout.astro';
     const lastToggle = new Map<string, { done: boolean }>();
 
     cardsEl.addEventListener('click', (e) => {
-      const tagBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-widget="todo"] [data-tag-filter]');
+      const tagBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-widget="todo"] button.w-tag-tab[data-tag-filter]');
       if (tagBtn) {
         const body = tagBtn.closest<HTMLElement>('[data-role="body"]');
         if (body) {
