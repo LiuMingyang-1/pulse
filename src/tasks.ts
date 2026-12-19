@@ -131,6 +131,42 @@ function byStartThenPriority(
   return priorityRank(a.priority) - priorityRank(b.priority);
 }
 
+// ── Tags ──────────────────────────────────────────────────────────────────
+/** Sentinel filter key for pending items with no tags (board UI only). */
+export const UNTAGGED_FILTER = '__untagged__';
+
+/**
+ * Normalize the D1 `tags` TEXT column into a clean string[].
+ * Accepts null/empty, a JSON-array string (Feishu import), or a plain
+ * single-tag string. Drops blanks and duplicates; preserves first-seen order.
+ */
+export function parseTags(raw: string | null | undefined): string[] {
+  if (raw == null) return [];
+  const s = String(raw).trim();
+  if (!s) return [];
+
+  let parts: unknown[] = [s];
+  if (s.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(s) as unknown;
+      if (Array.isArray(parsed)) parts = parsed;
+    } catch {
+      /* keep as a single plain tag */
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (typeof part !== 'string' && typeof part !== 'number') continue;
+    const tag = String(part).trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
 // ── Widget payloads ───────────────────────────────────────────────────────
 export interface TodoItem {
   id: string;
@@ -141,6 +177,7 @@ export interface TodoItem {
   done?: boolean;
   completed_at?: string;
   plan_date?: string | null;
+  tags: string[];
 }
 export interface TodoData {
   pending_count: number;
@@ -157,6 +194,7 @@ const toItem = (t: TaskRow): TodoItem => ({
   priority: t.priority || 'P2',
   status: t.status,
   plan_date: t.plan_date,
+  tags: parseTags(t.tags),
 });
 
 /** Checklist of every unfinished record, plus completions stamped today. `type` is not a filter. */

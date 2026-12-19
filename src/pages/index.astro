@@ -80,7 +80,7 @@ import Layout from '../layouts/Layout.astro';
     import { generic } from '../widgets/generic';
     import { esc, timeAgo } from '../widgets/ui';
     import type { Widget, WidgetDef } from '../widgets/types';
-    import { TASK_WIDGET_IDS, type TaskRow } from '../tasks';
+    import { TASK_WIDGET_IDS, UNTAGGED_FILTER, parseTags, type TaskRow } from '../tasks';
 
     const cardsEl = document.getElementById('cards')!;
     const known = new Map(registry.map((d) => [d.id, d]));
@@ -132,8 +132,13 @@ import Layout from '../layouts/Layout.astro';
       }
       const body = card.querySelector<HTMLElement>('[data-role="body"]')!;
       const page = Number(body.dataset.page ?? 0);
+      const tagFilter = body.dataset.tagFilter ?? '*';
       body.innerHTML = html;
-      showPage(body, page); // a poll re-render shouldn't jump back to page 1
+      body.dataset.page = String(page);
+      body.dataset.tagFilter = tagFilter;
+      // Todo filters + pages client-side; other widgets keep the ul[data-page] pager.
+      if (body.querySelector('[data-role="todo-pending"]')) applyTodoFilter(body);
+      else showPage(body, page); // a poll re-render shouldn't jump back to page 1
     }
 
     // Paged lists (ui.ts `paged`): one <ul data-page> per page, only one visible.
@@ -146,6 +151,71 @@ import Layout from '../layouts/Layout.astro';
       body.querySelector('[data-role="page-num"]')!.textContent = `${i + 1} / ${pages.length}`;
       body.querySelector<HTMLButtonElement>('[data-pager="-1"]')!.disabled = i === 0;
       body.querySelector<HTMLButtonElement>('[data-pager="1"]')!.disabled = i === pages.length - 1;
+    }
+
+    const TODO_PAGE_SIZE = 4;
+
+    function itemMatchesTag(li: HTMLElement, filter: string): boolean {
+      if (filter === '*') return true;
+      let tags: string[] = [];
+      try {
+        const parsed = JSON.parse(li.dataset.tags || '[]') as unknown;
+        if (Array.isArray(parsed)) {
+          tags = parsed.filter((t): t is string => typeof t === 'string');
+        }
+      } catch {
+        /* treat as untagged */
+      }
+      if (filter === UNTAGGED_FILTER) return tags.length === 0;
+      return tags.includes(filter);
+    }
+
+    // Tag pills + client paging for the todo card. Keeps the selected tag across
+    // polls; if that tag vanished (last item checked off), falls back to 全部.
+    function applyTodoFilter(body: HTMLElement) {
+      const tabs = [...body.querySelectorAll<HTMLElement>('[data-tag-filter]')];
+      let filter = body.dataset.tagFilter || '*';
+      const available = new Set(tabs.map((t) => t.dataset.tagFilter || ''));
+      if (tabs.length && !available.has(filter)) {
+        filter = '*';
+        body.dataset.tagFilter = filter;
+        body.dataset.page = '0';
+      }
+      tabs.forEach((t) => {
+        const on = t.dataset.tagFilter === filter;
+        t.classList.toggle('is-active', on);
+        t.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+
+      const items = [...body.querySelectorAll<HTMLElement>('[data-role="todo-pending"] > .w-todo')];
+      const matching = items.filter((li) => itemMatchesTag(li, filter));
+      items.forEach((li) => {
+        li.hidden = true;
+      });
+
+      const pageCount = Math.max(1, Math.ceil(matching.length / TODO_PAGE_SIZE));
+      let page = Number(body.dataset.page ?? 0);
+      if (page >= pageCount) page = pageCount - 1;
+      if (page < 0) page = 0;
+      body.dataset.page = String(page);
+      matching
+        .slice(page * TODO_PAGE_SIZE, (page + 1) * TODO_PAGE_SIZE)
+        .forEach((li) => {
+          li.hidden = false;
+        });
+
+      const empty = body.querySelector<HTMLElement>('[data-role="todo-filter-empty"]');
+      if (empty) empty.hidden = matching.length > 0;
+
+      const pager = body.querySelector<HTMLElement>('[data-role="todo-pager"]');
+      if (pager) {
+        pager.hidden = matching.length <= TODO_PAGE_SIZE;
+        if (!pager.hidden) {
+          pager.querySelector('[data-role="page-num"]')!.textContent = `${page + 1} / ${pageCount}`;
+          pager.querySelector<HTMLButtonElement>('[data-pager="-1"]')!.disabled = page === 0;
+          pager.querySelector<HTMLButtonElement>('[data-pager="1"]')!.disabled = page >= pageCount - 1;
+        }
+      }
     }
 
     // ── session ──────────────────────────────────────────────────────────
@@ -177,6 +247,7 @@ import Layout from '../layouts/Layout.astro';
           card.querySelector('[data-role="updated"]')!.textContent = '';
           const body = card.querySelector<HTMLElement>('[data-role="body"]')!;
           body.dataset.page = '0';
+          body.dataset.tagFilter = '*';
           body.innerHTML = '<div class="w-empty">登录后查看</div>';
         }
       }
@@ -334,9 +405,28 @@ import Layout from '../layouts/Layout.astro';
     const lastToggle = new Map<string, { done: boolean }>();
 
     cardsEl.addEventListener('click', (e) => {
+      const tagBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-widget="todo"] [data-tag-filter]');
+      if (tagBtn) {
+        const body = tagBtn.closest<HTMLElement>('[data-role="body"]');
+        if (body) {
+          body.dataset.tagFilter = tagBtn.dataset.tagFilter || '*';
+          body.dataset.page = '0';
+          applyTodoFilter(body);
+        }
+        return;
+      }
+
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-pager]');
       const body = btn?.closest<HTMLElement>('[data-role="body"]');
-      if (btn && body) showPage(body, Number(body.dataset.page ?? 0) + Number(btn.dataset.pager));
+      if (btn && body) {
+        const next = Number(body.dataset.page ?? 0) + Number(btn.dataset.pager);
+        if (body.querySelector('[data-role="todo-pending"]')) {
+          body.dataset.page = String(next);
+          applyTodoFilter(body);
+        } else {
+          showPage(body, next);
+        }
+      }
 
       // Only inside the todo card — other widgets reuse .w-todo rows.
       const check = (e.target as HTMLElement).closest<HTMLElement>('[data-widget="todo"] .w-check[data-id]');
@@ -410,7 +500,7 @@ import Layout from '../layouts/Layout.astro';
           ['排期结束', formatDetailsDate(task.scheduled_end)],
           ['完成时间', formatDetailsDate(task.completed_at)],
           ['项目', task.project],
-          ['标签', task.tags],
+          ['标签', parseTags(task.tags).join(' · ') || null],
         ]);
         detailsNotes.querySelector('p')!.textContent = task.notes;
         detailsNotes.hidden = !task.notes?.trim();

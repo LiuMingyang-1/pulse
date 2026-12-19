@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import worker from '../src/worker';
 import {
+  UNTAGGED_FILTER,
   intervalOverlapsShanghaiDay,
   isValidSchedule,
+  parseTags,
   parseTaskPatch,
   planDateKey,
   shanghaiDayKey,
@@ -12,6 +14,7 @@ import {
   toTodo,
   toggleTask,
 } from '../src/tasks';
+import { todo } from '../src/widgets/todo';
 import { fakeDb, makeTask } from './fake-db';
 import { SESSION_COOKIE, encodeSession } from '../src/session';
 
@@ -83,6 +86,32 @@ describe('date helpers', () => {
   });
 });
 
+// ── Tags ────────────────────────────────────────────────────────────────────
+describe('parseTags', () => {
+  it('returns [] for null/empty/whitespace', () => {
+    expect(parseTags(null)).toEqual([]);
+    expect(parseTags(undefined)).toEqual([]);
+    expect(parseTags('')).toEqual([]);
+    expect(parseTags('   ')).toEqual([]);
+  });
+
+  it('parses a Feishu-style JSON array string', () => {
+    expect(parseTags('["学习","科研"]')).toEqual(['学习', '科研']);
+    expect(parseTags('["作业比赛"]')).toEqual(['作业比赛']);
+    expect(parseTags('[]')).toEqual([]);
+  });
+
+  it('treats a plain string as a single tag', () => {
+    expect(parseTags('生活')).toEqual(['生活']);
+    expect(parseTags('  Campus  ')).toEqual(['Campus']);
+  });
+
+  it('drops blanks/duplicates and survives broken JSON', () => {
+    expect(parseTags('["学习","","学习", 42, null]')).toEqual(['学习', '42']);
+    expect(parseTags('["未闭合')).toEqual(['["未闭合']);
+  });
+});
+
 // ── Widget transforms ───────────────────────────────────────────────────────
 describe('toTodo', () => {
   it('lists unfinished records of any type, sinks today-completed into done_items', () => {
@@ -107,6 +136,48 @@ describe('toTodo', () => {
     expect(data.pending_count).toBe(3);
     expect(data.items.map((i) => i.id)).toEqual(['b', 'r', 'a']); // due asc; type is not a filter
     expect(data.done_items!.map((i) => i.id)).toEqual(['c', 'read']);
+  });
+
+  it('exposes parsed tags on every item', () => {
+    const data = toTodo([
+      makeTask({ id: 'a', title: 'A', tags: '["学习","杂事"]', due: '2026-11-10T00:00:00+08:00' }),
+      makeTask({ id: 'b', title: 'B', tags: '生活', due: '2026-11-11T00:00:00+08:00' }),
+      makeTask({ id: 'c', title: 'C', tags: null, due: '2026-11-12T00:00:00+08:00' }),
+    ], NOW);
+    expect(data.items.map((i) => i.tags)).toEqual([['学习', '杂事'], ['生活'], []]);
+  });
+});
+
+describe('todo widget tags UI', () => {
+  it('renders tag pills from pending items and data-tags on rows', () => {
+    const html = todo.render({
+      pending_count: 4,
+      items: [
+        { id: '1', title: '作业', due: null, priority: 'P1', tags: ['作业比赛'] },
+        { id: '2', title: '论文', due: null, priority: 'P2', tags: ['科研'] },
+        { id: '3', title: '阅读', due: null, priority: 'P2', tags: ['学习'] },
+        { id: '4', title: '续费', due: null, priority: 'P3', tags: [] },
+      ],
+    });
+    expect(html).toContain('data-tag-filter="*"');
+    expect(html).toContain('作业比赛');
+    expect(html).toContain('科研');
+    expect(html).toContain('学习');
+    expect(html).toContain(`data-tag-filter="${UNTAGGED_FILTER}"`);
+    expect(html).toContain('未分类');
+    expect(html).toContain('data-role="todo-pending"');
+    expect(html).toContain('data-tags="[&quot;作业比赛&quot;]"');
+    expect(html).toContain('data-tags="[]"');
+    expect(html).toContain('class="w-todo-tag"');
+  });
+
+  it('omits tag pills when every pending item is untagged', () => {
+    const html = todo.render({
+      pending_count: 1,
+      items: [{ id: '1', title: '孤项', due: null, priority: 'P2', tags: [] }],
+    });
+    expect(html).not.toContain('w-tag-tabs');
+    expect(html).toContain('data-role="todo-pending"');
   });
 });
 

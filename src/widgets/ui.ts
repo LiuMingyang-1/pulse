@@ -12,8 +12,15 @@ export const num = (v: unknown): number => {
 
 export const empty = (text: string) => `<div class="w-empty">${esc(text)}</div>`;
 
-export function taskDetailsTrigger(id: unknown, title: unknown, due: unknown, dueLabel: string): string {
-  const content = `<span class="w-todo-title">${esc(title)}</span><span class="w-todo-due">${esc(dueLabel)}</span>`;
+export function taskDetailsTrigger(
+  id: unknown,
+  title: unknown,
+  due: unknown,
+  dueLabel: string,
+  extra = '',
+): string {
+  const content =
+    `<span class="w-todo-title">${esc(title)}</span><span class="w-todo-due">${esc(dueLabel)}</span>${extra}`;
   if (!id) return `<div class="w-todo-main">${content}</div>`;
   return `<button type="button" class="w-todo-main w-task-details" data-task-id="${esc(id)}" data-due="${esc(due)}" aria-haspopup="dialog">${content}</button>`;
 }
