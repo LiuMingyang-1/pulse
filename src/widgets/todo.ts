@@ -29,10 +29,10 @@ function tagBadges(tags: string[]): string {
 
 // data = { pending_count: number,
 //          items: [{ id, title, due (ISO), priority: 'P0'|'P1'|'P2',
-//                    status?, done?, tags?: string[] }],
+//                    done?, tags?: string[] }],
 //          done_items?: [{ same shape + completed_at }] }
 // Computed from the tasks table at read time (src/tasks.ts) — items are
-// not-done records of any type, done_items are records completed today.
+// unfinished records, done_items are records completed today.
 // Items without `id`
 // (legacy/seed data) render a non-clickable static circle.
 // Tag pills + client-side filter/paging live in index.astro (preserve the

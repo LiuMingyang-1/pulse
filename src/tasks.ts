@@ -5,8 +5,6 @@
 export interface TaskRow {
   id: string;
   title: string;
-  type: string;            // label only: Task | Reminder | Reading | Campus ...
-  status: string;          // workflow label — completion is `done`, not Status
   done: number;            // 0 | 1
   due: string | null;
   priority: string;        // P0..P3
@@ -93,7 +91,7 @@ const dueMs = (d: string | null | undefined): number | null => {
 export const REMINDER_LEAD_MS = 3 * 86_400_000;
 
 /**
- * Right-hand reminder card. One record, any `type`, qualifies when its due
+ * Right-hand reminder card. A record qualifies when its due
  * has entered that lead (including overdue). A finished record stays so the
  * title can be struck through, until the due instant itself has passed;
  * done + overdue leaves the card. No due, or an unparseable due, never qualifies.
@@ -173,7 +171,6 @@ export interface TodoItem {
   title: string;
   due: string | null;
   priority: string;
-  status?: string;
   done?: boolean;
   completed_at?: string;
   plan_date?: string | null;
@@ -192,12 +189,11 @@ const toItem = (t: TaskRow): TodoItem => ({
   title: t.title,
   due: t.due,
   priority: t.priority || 'P2',
-  status: t.status,
   plan_date: t.plan_date,
   tags: parseTags(t.tags),
 });
 
-/** Checklist of every unfinished record, plus completions stamped today. `type` is not a filter. */
+/** Checklist of every unfinished record, plus completions stamped today. */
 export function toTodo(tasks: TaskRow[], now: Date = new Date()): TodoData {
   const items = tasks
     .filter((t) => !t.done)
@@ -251,8 +247,8 @@ export interface PlannedTask {
 
 /**
  * 今日安排 is a union, not an intersection, and it never reads `due`:
- * 1. timed — a valid Scheduled interval overlapping today (any type, not done)
- * 2. 今日选中 · 未排期 — plan_date is today, no valid interval, not done (any type)
+ * 1. timed — an unfinished task with a valid Scheduled interval overlapping today
+ * 2. 今日选中 · 未排期 — an unfinished task with plan_date today and no valid interval
  * The same record may also appear on the reminder card because of its due.
  */
 export function toSchedule(tasks: TaskRow[], now: Date = new Date()) {
@@ -305,10 +301,13 @@ export function toCalendar(
 }
 
 // ── D1 access ─────────────────────────────────────────────────────────────
+const TASK_COLUMNS = `id, title, done, due, priority, plan_date, scheduled_start,
+  scheduled_end, notes, project, tags, calendar_event_id, completed_at, created_at, updated_at`;
+
 export async function listTasks(db: D1Database): Promise<TaskRow[]> {
   // datetime() normalizes the mixed Z/+08:00 formats to UTC — a plain lexical
   // ORDER BY would sort the same instant differently by suffix.
-  const { results } = await db.prepare('SELECT * FROM tasks ORDER BY datetime(created_at)').all<TaskRow>();
+  const { results } = await db.prepare(`SELECT ${TASK_COLUMNS} FROM tasks ORDER BY datetime(created_at)`).all<TaskRow>();
   return results ?? [];
 }
 
@@ -359,12 +358,8 @@ export async function calendarWidget(db: D1Database, now: Date = new Date()): Pr
 
 // ── Writes ────────────────────────────────────────────────────────────────
 /**
- * One todo check/undo. done=1 stamps completed_at (only on a real 0→1 flip)
- * and sets status='Done'; done=0 restores 'Inbox' only when the label is
- * 'Done' — a label set outside the completion flow (e.g. Waiting on a task
- * never checked) is left alone by an undo. A non-empty
- * note appends one line to `notes` in the same UPDATE, so the reflection can
- * never be split from the completion it describes.
+ * A 0→1 flip stamps completed_at; undo keeps the stamp.
+ * A non-empty note appends one line to `notes` in the same UPDATE.
  */
 export async function toggleTask(
   db: D1Database,
@@ -376,14 +371,12 @@ export async function toggleTask(
   const r = await db.prepare(
     `UPDATE tasks SET
        done = ?,
-       status = CASE WHEN ? = 1 THEN 'Done' WHEN status = 'Done' THEN 'Inbox' ELSE status END,
        completed_at = CASE WHEN done = 0 AND ? = 1 THEN ? ELSE completed_at END
        ${note ? `, notes = CASE WHEN notes = '' THEN ? ELSE notes || char(10) || ? END` : ''},
        updated_at = ?
      WHERE id = ?`,
   ).bind(
     done ? 1 : 0,           // done =
-    done ? 1 : 0,           // WHEN ? = 1 (status)
     done ? 1 : 0, nowIso,   // WHEN done = 0 AND ? = 1 THEN ? (completed_at)
     ...(note ? [note, note] : []),
     nowIso,                 // updated_at
@@ -394,7 +387,7 @@ export async function toggleTask(
 
 // ── Task CRUD (agent API) ─────────────────────────────────────────────────
 const EDITABLE = new Set([
-  'title', 'type', 'status', 'done', 'due', 'priority', 'plan_date',
+  'title', 'done', 'due', 'priority', 'plan_date',
   'scheduled_start', 'scheduled_end', 'notes', 'project', 'tags',
   'calendar_event_id', 'completed_at',
 ]);
@@ -428,7 +421,7 @@ function parseInstant(name: string, v: unknown, patch: Record<string, string | n
  */
 // NOT NULL columns: null would survive validation only to die as a 500 on the
 // constraint — reject it up front so the client gets a 400.
-const REQUIRED_COLS = new Set(['title', 'type', 'status', 'priority']);
+const REQUIRED_COLS = new Set(['title', 'priority']);
 
 export function parseTaskPatch(body: unknown, partial: boolean): ParsedPatch {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -437,6 +430,8 @@ export function parseTaskPatch(body: unknown, partial: boolean): ParsedPatch {
   const src = body as Record<string, unknown>;
   const patch: Record<string, string | number | null> = {};
   for (const key of Object.keys(src)) {
+    // Older callers may still send these retired fields.
+    if (key === 'type' || key === 'status') continue;
     if (!EDITABLE.has(key)) return { patch: {}, error: `unknown field: ${key}` };
     const v = src[key];
     if (key === 'done') {
@@ -478,8 +473,6 @@ export async function createTask(
   const row: TaskRow = {
     id,
     title: (patch.title as string) ?? '(untitled)',
-    type: (patch.type as string) ?? 'Task',
-    status: (patch.status as string) ?? (done ? 'Done' : 'Inbox'),
     done,
     due: (patch.due as string | null) ?? null,
     priority: (patch.priority as string) ?? 'P2',
@@ -498,12 +491,10 @@ export async function createTask(
     updated_at: nowIso,
   };
   await db.prepare(
-    `INSERT INTO tasks (id, title, type, status, done, due, priority, plan_date,
-      scheduled_start, scheduled_end, notes, project, tags, calendar_event_id,
-      completed_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (${TASK_COLUMNS})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
-    row.id, row.title, row.type, row.status, row.done, row.due, row.priority,
+    row.id, row.title, row.done, row.due, row.priority,
     row.plan_date, row.scheduled_start, row.scheduled_end, row.notes, row.project,
     row.tags, row.calendar_event_id, row.completed_at, row.created_at, row.updated_at,
   ).run();
@@ -520,7 +511,7 @@ export async function updateTask(
   // what the SELECT saw, so a toggle-with-note (or another PATCH) landing in
   // between is never silently overwritten. Retry once on a lost race.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const cur = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<TaskRow>();
+    const cur = await getTask(db, id);
     if (!cur) return { ok: false, error: 'item_not_found' };
     const next = { ...cur };
     for (const [k, v] of Object.entries(patch)) {
@@ -529,16 +520,14 @@ export async function updateTask(
     // A 0→1 flip stamps completed_at unless the caller stamped it explicitly;
     // undo keeps the old stamp — same semantics as the toggle route.
     if (patch.done === 1 && cur.done === 0 && patch.completed_at === undefined) next.completed_at = nowIso;
-    if (patch.done === 1 && cur.status !== 'Done' && patch.status === undefined) next.status = 'Done';
-    if (patch.done === 0 && cur.status === 'Done' && patch.status === undefined) next.status = 'Inbox';
     next.updated_at = nowIso;
     const r = await db.prepare(
-      `UPDATE tasks SET title=?, type=?, status=?, done=?, due=?, priority=?, plan_date=?,
+      `UPDATE tasks SET title=?, done=?, due=?, priority=?, plan_date=?,
         scheduled_start=?, scheduled_end=?, notes=?, project=?, tags=?, calendar_event_id=?,
         completed_at=?, updated_at=?
        WHERE id = ? AND updated_at = ?`,
     ).bind(
-      next.title, next.type, next.status, next.done, next.due, next.priority, next.plan_date,
+      next.title, next.done, next.due, next.priority, next.plan_date,
       next.scheduled_start, next.scheduled_end, next.notes, next.project, next.tags,
       next.calendar_event_id, next.completed_at, next.updated_at, id, cur.updated_at,
     ).run();
@@ -553,5 +542,5 @@ export async function deleteTask(db: D1Database, id: string): Promise<boolean> {
 }
 
 export async function getTask(db: D1Database, id: string): Promise<TaskRow | null> {
-  return db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<TaskRow>();
+  return db.prepare(`SELECT ${TASK_COLUMNS} FROM tasks WHERE id = ?`).bind(id).first<TaskRow>();
 }

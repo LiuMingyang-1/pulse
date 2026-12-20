@@ -1,4 +1,5 @@
 // Shared HTML helpers for widget renderers. Class names live in global.css.
+import { parseTags, type TaskRow } from '../tasks';
 
 export const esc = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"']/g, (ch) =>
@@ -23,6 +24,26 @@ export function taskDetailsTrigger(
     `<span class="w-todo-title">${esc(title)}</span><span class="w-todo-due">${esc(dueLabel)}</span>${extra}`;
   if (!id) return `<div class="w-todo-main">${content}</div>`;
   return `<button type="button" class="w-todo-main w-task-details" data-task-id="${esc(id)}" data-due="${esc(due)}" aria-haspopup="dialog">${content}</button>`;
+}
+
+const detailsDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
+
+export function formatDetailsDate(value: string | null | undefined): string {
+  const ms = value ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? detailsDate.format(ms) : '';
+}
+
+export function taskDetailsFields(task: TaskRow): [string, string | null][] {
+  return [
+    ['优先级', task.priority],
+    ['截止时间', formatDetailsDate(task.due)],
+    ['计划日期', task.plan_date],
+    ['排期开始', formatDetailsDate(task.scheduled_start)],
+    ['排期结束', formatDetailsDate(task.scheduled_end)],
+    ['完成时间', formatDetailsDate(task.completed_at)],
+    ['项目', task.project],
+    ['标签', parseTags(task.tags).join(' · ') || null],
+  ];
 }
 
 /** Big headline number with a small caption above it. */

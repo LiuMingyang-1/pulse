@@ -11,7 +11,9 @@ export interface FakeWidgetRow {
   source: string | null;
 }
 
-export function makeTask(partial: Partial<TaskRow> & Pick<TaskRow, 'id' | 'title'>): TaskRow {
+type StoredTask = TaskRow & { type: string; status: string };
+
+export function makeTask(partial: Partial<StoredTask> & Pick<TaskRow, 'id' | 'title'>): StoredTask {
   return {
     type: 'Task',
     status: 'Inbox',
@@ -32,15 +34,9 @@ export function makeTask(partial: Partial<TaskRow> & Pick<TaskRow, 'id' | 'title
   };
 }
 
-const TASK_COLS: (keyof TaskRow)[] = [
-  'id', 'title', 'type', 'status', 'done', 'due', 'priority', 'plan_date',
-  'scheduled_start', 'scheduled_end', 'notes', 'project', 'tags',
-  'calendar_event_id', 'completed_at', 'created_at', 'updated_at',
-];
-
 export function fakeDb(
-  init: { tasks?: TaskRow[]; widgets?: FakeWidgetRow[] } = {},
-  hooks: { beforeWrite?: (sql: string, tasks: TaskRow[]) => void } = {},
+  init: { tasks?: StoredTask[]; widgets?: FakeWidgetRow[] } = {},
+  hooks: { beforeWrite?: (sql: string, tasks: StoredTask[]) => void } = {},
 ) {
   const tasks = [...(init.tasks ?? [])];
   const widgets = [...(init.widgets ?? [])];
@@ -48,7 +44,7 @@ export function fakeDb(
   // Real SQLite enforces NOT NULL — the fake must too, or a bad write path
   // sails through tests and dies as a 500 in prod.
   const REQUIRED = ['title', 'type', 'status', 'priority'] as const;
-  function checkConstraints(t: TaskRow) {
+  function checkConstraints(t: StoredTask) {
     for (const c of REQUIRED) {
       if (t[c] === null || t[c] === undefined) {
         throw new Error(`NOT NULL constraint failed: tasks.${c}`);
@@ -57,12 +53,14 @@ export function fakeDb(
   }
 
   function runSelect(sql: string, binds: unknown[]): unknown[] {
-    if (/^SELECT \* FROM tasks ORDER BY/.test(sql)) {
-      // Matches ORDER BY datetime(created_at) — instant order, not lexical.
-      return [...tasks].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-    }
-    if (/^SELECT \* FROM tasks WHERE id/.test(sql)) {
-      return tasks.filter((t) => t.id === binds[0]);
+    const taskSelect = sql.match(/^SELECT ([\s\S]+?) FROM tasks (ORDER BY datetime\(created_at\)|WHERE id = \?)$/);
+    if (taskSelect) {
+      const rows = taskSelect[2].startsWith('WHERE')
+        ? tasks.filter((t) => t.id === binds[0])
+        : [...tasks].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+      if (taskSelect[1] === '*') return rows;
+      const cols = taskSelect[1].split(',').map((c) => c.trim() as keyof StoredTask);
+      return rows.map((t) => Object.fromEntries(cols.map((c) => [c, t[c]])));
     }
     if (/^SELECT \* FROM widgets ORDER BY id/.test(sql)) {
       return [...widgets].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -82,19 +80,16 @@ export function fakeDb(
   }
 
   // Mirror toggleTask's CASE-WHEN semantics: binds are
-  // [done, done, done, stamp, (note, note)?, updated_at, id].
-  function runToggle(binds: unknown[]): number {
-    // Bind-order fidelity: status and completed_at conditions reuse the same
-    // done flag, and the optional note binds twice — catch a swap.
-    if (binds[1] !== binds[0] || binds[2] !== binds[0]) {
+  // [done, done, stamp, (note, note)?, updated_at, id].
+  function runToggle(sql: string, binds: unknown[]): number {
+    if (binds[1] !== binds[0] || /\b(?:type|status)\b/.test(sql)) {
       throw new Error('fakeDb: toggle flag binds diverged');
     }
     const id = binds[binds.length - 1];
     const t = tasks.find((x) => x.id === id);
     if (!t) return 0;
     const done = binds[0] === 1;
-    t.status = done ? 'Done' : t.status === 'Done' ? 'Inbox' : t.status;
-    if (t.done === 0 && done) t.completed_at = binds[3] as string;
+    if (t.done === 0 && done) t.completed_at = binds[2] as string;
     t.done = done ? 1 : 0;
     t.updated_at = binds[binds.length - 2] as string;
     checkConstraints(t);
@@ -102,14 +97,13 @@ export function fakeDb(
   }
 
   // UPDATE tasks SET title=? … updated_at=? WHERE id = ? AND updated_at = ?
-  // — binds are [15 cols, id, expected_updated_at]; the optimistic-concurrency
+  // — binds are [columns, id, expected_updated_at]; the optimistic-concurrency
   // clause must apply, or the retry path goes untested.
-  function runUpdate(binds: unknown[]): number {
+  function runUpdate(cols: string[], binds: unknown[]): number {
     const id = binds[binds.length - 2];
     const expected = binds[binds.length - 1];
     const t = tasks.find((x) => x.id === id);
     if (!t || t.updated_at !== expected) return 0;
-    const cols = TASK_COLS.filter((c) => c !== 'id' && c !== 'created_at');
     cols.forEach((c, i) => {
       (t as Record<string, unknown>)[c] = binds[i];
     });
@@ -122,21 +116,23 @@ export function fakeDb(
     // landing between the caller's SELECT and this statement.
     hooks.beforeWrite?.(sql, tasks);
     if (/^UPDATE tasks SET\s+done/.test(sql)) {
-      const changed = runToggle(binds);
+      const changed = runToggle(sql, binds);
       if (changed && /notes = CASE/.test(sql)) {
-        if (binds[4] !== binds[5]) throw new Error('fakeDb: note binds diverged');
+        if (binds[3] !== binds[4]) throw new Error('fakeDb: note binds diverged');
         const t = tasks.find((x) => x.id === binds[binds.length - 1]);
-        const note = binds[4] as string;
+        const note = binds[3] as string;
         t!.notes = t!.notes === '' ? note : `${t!.notes}\n${note}`;
       }
       return changed;
     }
-    if (/^UPDATE tasks SET title/.test(sql)) return runUpdate(binds);
-    if (/^INSERT INTO tasks/.test(sql)) {
-      const row = {} as Record<string, unknown>;
-      TASK_COLS.forEach((c, i) => (row[c] = binds[i]));
-      checkConstraints(row as unknown as TaskRow);
-      tasks.push(row as unknown as TaskRow);
+    const update = sql.match(/^UPDATE tasks SET ([\s\S]+?) WHERE id = \? AND updated_at = \?$/);
+    if (update) return runUpdate(update[1].split(',').map((c) => c.trim().split('=')[0]), binds);
+    const insert = sql.match(/^INSERT INTO tasks \(([^)]+)\)/);
+    if (insert) {
+      const row: Record<string, unknown> = { type: 'Task', status: 'Inbox' };
+      insert[1].split(',').forEach((c, i) => (row[c.trim()] = binds[i]));
+      checkConstraints(row as unknown as StoredTask);
+      tasks.push(row as unknown as StoredTask);
       return 1;
     }
     if (/^DELETE FROM tasks/.test(sql)) {

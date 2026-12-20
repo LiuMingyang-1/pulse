@@ -15,6 +15,7 @@ import {
   toggleTask,
 } from '../src/tasks';
 import { todo } from '../src/widgets/todo';
+import { taskDetailsFields } from '../src/widgets/ui';
 import { fakeDb, makeTask } from './fake-db';
 import { SESSION_COOKIE, encodeSession } from '../src/session';
 
@@ -114,19 +115,19 @@ describe('parseTags', () => {
 
 // ── Widget transforms ───────────────────────────────────────────────────────
 describe('toTodo', () => {
-  it('lists unfinished records of any type, sinks today-completed into done_items', () => {
+  it('lists unfinished records and today’s completions using done', () => {
     const tasks = [
       makeTask({ id: 'a', title: 'A', due: '2026-11-12T00:00:00+08:00', priority: 'P0' }),
       makeTask({ id: 'b', title: 'B', due: '2026-11-10T00:00:00+08:00', priority: 'P3' }),
       makeTask({
-        id: 'c', title: 'C', done: 1, status: 'Done',
+        id: 'c', title: 'C', done: 1, status: 'Inbox',
         completed_at: '2026-11-10T01:45:00+00:00', // 09:45 Shanghai → today
       }),
       makeTask({
         id: 'd', title: 'D', done: 1, status: 'Done',
         completed_at: '2026-11-08T01:45:00+00:00', // yesterday → not listed
       }),
-      makeTask({ id: 'r', title: 'R', type: 'Reminder', due: '2026-11-10T09:00:00+08:00' }),
+      makeTask({ id: 'r', title: 'R', type: 'Reminder', status: 'Done', due: '2026-11-10T09:00:00+08:00' }),
       makeTask({
         id: 'read', title: 'Read', type: 'Reading', done: 1, status: 'Done',
         completed_at: '2026-11-10T02:00:00+00:00', // 10:00 Shanghai → today
@@ -134,8 +135,12 @@ describe('toTodo', () => {
     ];
     const data = toTodo(tasks, NOW);
     expect(data.pending_count).toBe(3);
-    expect(data.items.map((i) => i.id)).toEqual(['b', 'r', 'a']); // due asc; type is not a filter
+    expect(data.items.map((i) => i.id)).toEqual(['b', 'r', 'a']); // due asc
     expect(data.done_items!.map((i) => i.id)).toEqual(['c', 'read']);
+    for (const item of [...data.items, ...data.done_items!]) {
+      expect(item).not.toHaveProperty('type');
+      expect(item).not.toHaveProperty('status');
+    }
   });
 
   it('exposes parsed tags on every item', () => {
@@ -195,7 +200,7 @@ describe('toSchedule', () => {
         scheduled_start: '2026-11-12T14:00:00+08:00', scheduled_end: '2026-11-12T15:00:00+08:00',
       }),
       makeTask({ id: 'donePlan', title: 'Done plan', plan_date: TODAY, done: 1 }),
-      makeTask({ id: 'remPlan', title: 'Reminder plan', type: 'Reminder', plan_date: TODAY }),
+      makeTask({ id: 'remPlan', title: 'Reminder plan', type: 'Reminder', status: 'Done', plan_date: TODAY }),
       // A due on its own never lands on 今日安排 — plan_date and the interval do.
       makeTask({ id: 'dueOnly', title: 'Due only', due: '2026-11-10T18:00:00+08:00' }),
     ];
@@ -267,10 +272,10 @@ describe('parseTaskPatch', () => {
 describe('toggleTask', () => {
   const stamp = '2026-11-10T04:00:00.000Z';
 
-  it('flips done, stamps completed_at, lifts status to Done', async () => {
+  it('flips done and stamps completed_at while leaving the stored labels alone', async () => {
     const { db, tasks } = fakeDb({ tasks: [makeTask({ id: 't1', title: 'T' })] });
     expect(await toggleTask(db, 't1', true, null, stamp)).toEqual({ ok: true });
-    expect(tasks[0]).toMatchObject({ done: 1, status: 'Done', completed_at: stamp });
+    expect(tasks[0]).toMatchObject({ done: 1, type: 'Task', status: 'Inbox', completed_at: stamp });
   });
 
   it('appends a note in the same write', async () => {
@@ -281,7 +286,7 @@ describe('toggleTask', () => {
     expect(tasks[0].notes).toBe('earlier line\nreflected');
   });
 
-  it('undo restores Inbox only from Done and keeps the completion stamp', async () => {
+  it('undo keeps the stored labels and completion stamp', async () => {
     const { db, tasks } = fakeDb({
       tasks: [
         makeTask({ id: 't1', title: 'T', done: 1, status: 'Done', completed_at: stamp }),
@@ -289,9 +294,9 @@ describe('toggleTask', () => {
       ],
     });
     await toggleTask(db, 't1', false, null, stamp);
-    expect(tasks[0]).toMatchObject({ done: 0, status: 'Inbox', completed_at: stamp });
+    expect(tasks[0]).toMatchObject({ done: 0, status: 'Done', completed_at: stamp });
     await toggleTask(db, 't2', false, null, stamp);
-    expect(tasks[1].status).toBe('Waiting'); // custom label survives undo
+    expect(tasks[1]).toMatchObject({ done: 0, status: 'Waiting', completed_at: stamp });
   });
 
   it('missing id → item_not_found', async () => {
@@ -333,28 +338,27 @@ describe('/api/tasks', () => {
     const task = await created.json();
     expect(task.id).toMatch(/^t_/);
     expect(task).toMatchObject({
-      title: 'Ship it', type: 'Task', status: 'Inbox', done: 0,
+      title: 'Ship it', done: 0,
       priority: 'P1', plan_date: '2026-11-10', notes: '',
     });
 
     const got = await call(env, `https://pulse.test/api/tasks/${task.id}`, { headers: bearer });
     expect(got.status).toBe(200);
-    expect((await got.json()).title).toBe('Ship it');
+    expect(await got.json()).toEqual(task);
 
     const patched = await jsonCall(env, `https://pulse.test/api/tasks/${task.id}`, {
       method: 'PATCH',
       headers: bearer,
-      body: JSON.stringify({ done: true, notes: 'shipped it' }),
+      body: JSON.stringify({ done: true, notes: 'shipped it', type: 'Reading', status: 'Done' }),
     });
     expect(patched.status).toBe(200);
     const after = await patched.json();
     expect(after.done).toBe(1);
-    expect(after.status).toBe('Done');
     expect(after.completed_at).toBeTruthy(); // auto-stamped on the 0→1 flip
 
     const listed = await call(env, 'https://pulse.test/api/tasks', { headers: bearer });
-    expect((await listed.json()).tasks).toHaveLength(1);
-    expect(tasks).toHaveLength(1);
+    expect((await listed.json()).tasks).toEqual([after]);
+    expect(tasks).toEqual([{ ...after, type: 'Task', status: 'Inbox' }]);
 
     const del = await call(env, `https://pulse.test/api/tasks/${task.id}`, {
       method: 'DELETE',
@@ -363,6 +367,32 @@ describe('/api/tasks', () => {
     expect(del.status).toBe(200);
     const gone = await call(env, `https://pulse.test/api/tasks/${task.id}`, { headers: bearer });
     expect(gone.status).toBe(404);
+  });
+
+  it.each([0, 1])('preserves detail fields without displaying status (done=%s)', async (done) => {
+    const row = makeTask({
+      id: 'detail', title: 'Test detail', done, type: 'Reading', status: 'Waiting',
+      due: NOW.toISOString(), plan_date: TODAY,
+      scheduled_start: '2026-11-10T14:00:00+08:00', scheduled_end: '2026-11-10T15:00:00+08:00',
+      completed_at: done ? NOW.toISOString() : null,
+      priority: 'P1', project: 'Test project', tags: '["作业比赛","学习","杂事"]', notes: 'Test note',
+    });
+    const { env } = envWith({ tasks: [row] });
+    const res = await call(env, 'https://pulse.test/api/tasks/detail', { headers: cookie });
+    expect(res.status).toBe(200);
+    const task = await res.json();
+    const { type, status, ...detail } = row;
+    expect(task).toEqual(detail);
+    expect(taskDetailsFields(task)).toEqual([
+      ['优先级', 'P1'],
+      ['截止时间', expect.any(String)],
+      ['计划日期', TODAY],
+      ['排期开始', expect.any(String)],
+      ['排期结束', expect.any(String)],
+      ['完成时间', done ? expect.any(String) : ''],
+      ['项目', 'Test project'],
+      ['标签', '作业比赛 · 学习 · 杂事'],
+    ]);
   });
 
   it('an explicit completed_at on done:true wins over auto-stamping', async () => {
@@ -395,7 +425,7 @@ describe('/api/tasks', () => {
 
   it('null on a required column is a 400, not a DB-level 500', async () => {
     const { env } = envWith({ tasks: [makeTask({ id: 't1', title: 'T' })] });
-    for (const body of [{ title: null }, { type: null }, { status: null }, { priority: null }]) {
+    for (const body of [{ title: null }, { priority: null }]) {
       const res = await jsonCall(env, 'https://pulse.test/api/tasks/t1', {
         method: 'PATCH', headers: bearer, body: JSON.stringify(body),
       });
@@ -520,7 +550,7 @@ describe('POST /api/todo/toggle', () => {
     expect(widget.id).toBe('todo');
     expect(widget.data.items).toHaveLength(0);
     expect(widget.data.done_items[0].id).toBe('t1');
-    expect(tasks[0]).toMatchObject({ done: 1, status: 'Done', notes: 'old\ndid the thing' });
+    expect(tasks[0]).toMatchObject({ done: 1, status: 'Inbox', notes: 'old\ndid the thing' });
   });
 
   it('404 on an unknown id; 400 on bad shape — including a null body', async () => {

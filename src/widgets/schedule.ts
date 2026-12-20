@@ -13,7 +13,7 @@ const hm = (iso: string | null | undefined): string => {
 // overlaps today, including ones that cross midnight, whether or not 计划日期
 // is set. `planned` is the other half: 计划日期 is today and there is no valid
 // time block. The two lists are a union — a row is never required to have both.
-// `due` does not add a row, and `type` does not remove one.
+// `due` does not add a row.
 // Rows are sorted server-side; rendering marks past / live / upcoming.
 // Old payloads have no `planned` and render exactly as before.
 export const schedule: WidgetDef = {

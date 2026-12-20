@@ -28,7 +28,7 @@ describe('reminder card membership', () => {
     title: c.title,
     type: c.type,
     done: c.done,
-    status: c.done ? 'Done' : 'Inbox',
+    status: c.done ? 'Inbox' : 'Done',
     due: c.due,
   }));
 
