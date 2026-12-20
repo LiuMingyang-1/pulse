@@ -9,10 +9,8 @@ computed from task rows at read time, so a write is visible on the next poll.
 | Column | Meaning |
 |---|---|
 | `done` | The checkbox — the single completion authority. |
-| `status` | Free-form workflow label (`Inbox` / `Doing` / `Waiting` / `Done` …). Flipping `done` sets it to `Done`; undo restores `Inbox` only from `Done`, so custom labels survive an undo. |
 | `due` | ISO 8601 deadline. Independent of scheduling. |
 | `priority` | `P0`–`P3` (default `P2`). |
-| `type` | Label only: `Task`, `Reminder`, `Reading`, `Campus`, or anything else. Cards do not use it to decide where the record appears. |
 | `plan_date` | `YYYY-MM-DD` (Shanghai day). "Picked for that day but no time block" → lands under 今日选中 · 未排期. |
 | `scheduled_start` / `scheduled_end` | ISO 8601 interval. A valid interval (`end > start`) overlapping the Shanghai day puts the task on today's timeline and on the ICS feed. |
 | `notes` | Free text. Completion reflections append one line each. |
@@ -20,6 +18,8 @@ computed from task rows at read time, so a write is visible on the next poll.
 | `calendar_event_id`, `project`, `tags`, `created_at`, `updated_at` | Bookkeeping; `project` is a plain string. `tags` is TEXT — a plain single-tag string or a JSON-array string (Feishu import); the board parses it into `string[]` for the todo card. |
 
 Day boundaries are always Asia/Shanghai.
+
+The database retains the legacy `type` and `status` columns and their values.
 
 ## What each widget shows
 
@@ -49,14 +49,14 @@ cookie. All bodies are JSON.
 
 ```
 GET    /api/tasks          → { tasks: [TaskRow, …] }
-POST   /api/tasks          → create; 201 + row. { title, type?, status?,
-                              done?, due?, priority?, plan_date?,
+POST   /api/tasks          → create; 201 + row. { title, done?, due?,
+                              priority?, plan_date?,
                               scheduled_start?, scheduled_end?, notes?,
                               project?, tags?, calendar_event_id?,
                               completed_at? }
 GET    /api/tasks/:id      → row | 404
 PATCH  /api/tasks/:id      → partial update, same fields. done 0→1 stamps
-                              completed_at + status Done unless overridden
+                              completed_at unless provided
 DELETE /api/tasks/:id      → { ok: true } | 404
 POST   /api/todo/toggle    → { id, done, note? } → todo widget with related: [reminder, schedule];
                               `note` appends one line to notes atomically
@@ -64,7 +64,8 @@ POST   /api/todo/toggle    → { id, done, note? } → todo widget with related:
 
 Field rules: `done` accepts `true|false|0|1`; `plan_date` normalizes to a
 Shanghai `YYYY-MM-DD`; `due`/`scheduled_*`/`completed_at` must be parseable
-instants or `null`; unknown keys are rejected. Task ids: migrated Feishu rows
+instants or `null`. The API omits legacy `type` and `status` from responses and
+ignores them in requests. Unknown keys are rejected. Task ids: migrated Feishu rows
 keep their `rec…` record_id (ICS UIDs `<id>@pulse` stay stable); new tasks get
 `t_<uuid>`.
 

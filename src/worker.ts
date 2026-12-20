@@ -323,12 +323,12 @@ app.get('/api/calendar-link', requireUser, async (c) => {
 
 // ── Tasks API (agent writes + board reads) ────────────────────────────────
 // GET    /api/tasks        → all task rows
-// POST   /api/tasks        → create { title, type?, status?, done?, due?,
+// POST   /api/tasks        → create { title, done?, due?,
 //                              priority?, plan_date?, scheduled_*?, notes?,
-//                              project?, tags?, calendar_event_id? }
+//                              project?, tags?, calendar_event_id?, completed_at? }
 // GET    /api/tasks/:id    → one row
 // PATCH  /api/tasks/:id    → partial update (same fields; done 0→1 stamps
-//                            completed_at and lifts status to Done)
+//                            completed_at unless provided)
 // DELETE /api/tasks/:id    → remove
 app.get('/api/tasks', requireUser, async (c) => {
   return c.json({ tasks: await listTasks(c.env.DB) });

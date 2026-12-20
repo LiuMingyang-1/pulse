@@ -78,9 +78,9 @@ import Layout from '../layouts/Layout.astro';
   <script>
     import { registry } from '../widgets/registry';
     import { generic } from '../widgets/generic';
-    import { esc, timeAgo } from '../widgets/ui';
+    import { esc, formatDetailsDate, taskDetailsFields, timeAgo } from '../widgets/ui';
     import type { Widget, WidgetDef } from '../widgets/types';
-    import { TASK_WIDGET_IDS, UNTAGGED_FILTER, parseTags, type TaskRow } from '../tasks';
+    import { TASK_WIDGET_IDS, UNTAGGED_FILTER, type TaskRow } from '../tasks';
 
     const cardsEl = document.getElementById('cards')!;
     const known = new Map(registry.map((d) => [d.id, d]));
@@ -441,7 +441,6 @@ import Layout from '../layouts/Layout.astro';
     const detailsFields = document.getElementById('details-fields')!;
     const detailsNotes = document.getElementById('details-notes')!;
     const detailsStatus = document.getElementById('details-status')!;
-    const detailsDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
     let detailsRequest: AbortController | undefined;
 
     detailsDialog.addEventListener('click', (e) => {
@@ -450,11 +449,6 @@ import Layout from '../layouts/Layout.astro';
     detailsDialog.addEventListener('close', () => {
       if (!detailsDialog.open) detailsRequest?.abort();
     });
-
-    function formatDetailsDate(value: string | null | undefined): string {
-      const ms = value ? Date.parse(value) : NaN;
-      return Number.isFinite(ms) ? detailsDate.format(ms) : '';
-    }
 
     function showDetailsFields(fields: [string, string | null | undefined][]) {
       const rows = fields.filter(([, value]) => value?.trim());
@@ -491,17 +485,7 @@ import Layout from '../layouts/Layout.astro';
         if (signal.aborted || !detailsDialog.open) return;
 
         detailsTitle.textContent = task.title;
-        showDetailsFields([
-          ['状态', task.done ? '已完成' : task.status],
-          ['优先级', task.priority],
-          ['截止时间', formatDetailsDate(task.due)],
-          ['计划日期', task.plan_date],
-          ['排期开始', formatDetailsDate(task.scheduled_start)],
-          ['排期结束', formatDetailsDate(task.scheduled_end)],
-          ['完成时间', formatDetailsDate(task.completed_at)],
-          ['项目', task.project],
-          ['标签', parseTags(task.tags).join(' · ') || null],
-        ]);
+        showDetailsFields(taskDetailsFields(task));
         detailsNotes.querySelector('p')!.textContent = task.notes;
         detailsNotes.hidden = !task.notes?.trim();
         detailsStatus.textContent = '';

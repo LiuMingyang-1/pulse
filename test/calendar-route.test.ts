@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import worker from '../src/worker';
 import { SESSION_COOKIE, encodeSession, feedToken } from '../src/session';
-import { fakeDb, makeTask, type FakeWidgetRow } from './fake-db';
-import type { TaskRow } from '../src/tasks';
+import { fakeDb, makeTask } from './fake-db';
 
 const DAY = 24 * 3600 * 1000;
 // ICS feed events come from tasks.scheduled_* inside a window around now
@@ -12,7 +11,7 @@ const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
 // '2026-10-14T06:00:00.000Z' → '20261014T060000Z'
 const icsStamp = (s: string) => s.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
-const FEED_TASK: TaskRow = makeTask({
+const FEED_TASK = makeTask({
   id: 'recFeed1',
   title: 'Review sprint demo',
   priority: 'P1',
@@ -20,7 +19,7 @@ const FEED_TASK: TaskRow = makeTask({
   scheduled_end: iso(DAY + 3600 * 1000),
 });
 
-function envWith(init: { tasks?: TaskRow[]; widgets?: FakeWidgetRow[] }) {
+function envWith(init: Parameters<typeof fakeDb>[0]) {
   const { db, tasks, widgets } = fakeDb(init);
   return {
     env: {
